@@ -35,7 +35,10 @@ class MonitorE2ETest {
         Device.grantPermissions()
         Device.wake()
         Device.goHome()
-        settings.save(Config(targets = listOf(TargetApp(TARGET, thresholdMinutes = 1, repeatMinutes = 1)), graceSeconds = 10))
+        // 前のテストで開いた設定アプリから猶予 (10 秒) より長く離れておく。サービスは起動時に直近のイベントを
+        // 読み直すので、すぐに開くと前のセッションの続きとみなされる。
+        Thread.sleep(GRACE_SECONDS * 1_000L + 3_000)
+        settings.save(Config(targets = listOf(TargetApp(TARGET, thresholdMinutes = 1, repeatMinutes = 1)), graceSeconds = GRACE_SECONDS))
     }
 
     @After
@@ -79,11 +82,8 @@ class MonitorE2ETest {
         Device.openTarget()
 
         waitUntil(100_000, "全画面の警告が前面に出る") { "AlertActivity" in Device.topActivity() }
-        // 警告の通知も出たまま。分数は前のテストのセッションが猶予内につながると変わるので見ない。
+        // 警告の通知も出たまま。
         assertTrue(Device.alertTitle().orEmpty(), Device.alertTitle()?.contains("使用中") == true)
-        // 画面 OFF でセッションを閉じる。閉じないと、次のテストで設定アプリを開いたときに猶予内とみなされ、
-        // このセッションの続きになってしまう。
-        Device.sleep()
     }
 
     @Test
@@ -109,6 +109,10 @@ class MonitorE2ETest {
         assertNear("開始時刻（短い離脱でリセットされない）", opened, session.startMillis, 5_000)
         assertNear("終了時刻", left, session.endMillis!!, 5_000)
         assertTrue("1 分未満なので警告しない", session.alertCount == 0)
+    }
+
+    private companion object {
+        const val GRACE_SECONDS = 10
     }
 
     private fun assertNear(what: String, expected: Long, actual: Long, toleranceMillis: Long) {
