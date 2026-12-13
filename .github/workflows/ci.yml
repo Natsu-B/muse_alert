@@ -16,11 +16,32 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      # 試すとき用。CI ごとに署名鍵が変わるので、上書きインストールはできない (配布は Releases を使う)。
+      # 試すとき用。CI ごとに署名鍵が変わるので、上書きインストールはできない (スマホに入れるなら app-release-apk)。
       - uses: actions/upload-artifact@v7
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # 署名鍵が Secrets にあれば、Releases と同じ鍵で署名した APK も作る。設定を残したまま上書きインストールできる。
+      # Secrets はフォークからの PR には渡らないので、push のときだけ。
+      - name: Build signed APK
+        if: github.event_name == 'push'
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "::notice::SIGNING_KEYSTORE_BASE64 が無いので、署名済み APK は作らない (README の「APK の配布」を参照)"
+            exit 0
+          fi
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          SIGNING_KEYSTORE="$RUNNER_TEMP/release.jks" ./gradlew :app:assembleRelease
+      - if: hashFiles('app/build/outputs/apk/release/app-release.apk') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
       - if: always()
         uses: actions/upload-artifact@v7
         with:

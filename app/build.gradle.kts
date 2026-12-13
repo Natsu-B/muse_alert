@@ -12,8 +12,9 @@ android {
         applicationId = "dev.musealert.app"
         minSdk = 29
         targetSdk = 36
-        // CI ではタグと実行番号から決める。更新インストールには versionCode が増えている必要がある。
-        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
+        // 更新インストールには versionCode が下がっていないことが要る。どこでビルドしても増えるよう、
+        // ビルドした時刻 (1970 年からの分) にする。CI の Artifacts と Releases を行き来しても下がらない。
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: (System.currentTimeMillis() / 60_000).toInt()
         versionName = System.getenv("VERSION_NAME") ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
