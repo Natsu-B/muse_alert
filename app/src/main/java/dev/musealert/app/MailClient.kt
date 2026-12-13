@@ -1,6 +1,7 @@
 package dev.musealert.app
 
 import com.sun.mail.imap.IMAPFolder
+import dev.musealert.core.SenderAuthentication
 import java.util.Date
 import java.util.Properties
 import javax.mail.Folder
@@ -17,16 +18,19 @@ import javax.mail.search.ReceivedDateTerm
 import javax.mail.search.SubjectTerm
 
 /**
- * 専用 Gmail とのやりとり。SMTP で自分宛てに送り、IMAP でリクエストを探す。
+ * 専用 Gmail とのやりとり。SMTP で送り、IMAP でリクエストを探す。
+ * 送り先は自分か、設定した AI 用のアドレス (aiAddress) だけ。
  * 認証は Google アカウントの「アプリパスワード」。ブロッキング処理なので IO スレッドで呼ぶ。
  */
 class MailClient(
     private val address: String,
     private val appPassword: String,
     private val server: Server = Server.GMAIL,
+    private val aiAddress: String? = null,
 ) {
 
-    data class Request(val messageId: String, val subject: String)
+    /** replyTo は自分か aiAddress のどちらか。リクエストのヘッダーからは決めない。 */
+    data class Request(val messageId: String, val subject: String, val replyTo: String)
 
     /** 接続先。通常は Gmail。デバッグビルドではテスト用サーバーに差し替えられる。 */
     data class Server(
@@ -58,11 +62,14 @@ class MailClient(
         },
     )
 
-    /** 宛先は常に自分。リクエストの Reply-To などには従わない。 */
-    fun sendToSelf(subject: String, body: String, inReplyTo: String? = null) {
+    fun sendToSelf(subject: String, body: String, inReplyTo: String? = null) = send(address, subject, body, inReplyTo)
+
+    /** 宛先は自分か aiAddress だけ。リクエストの Reply-To などには従わない。 */
+    fun send(to: String, subject: String, body: String, inReplyTo: String? = null) {
+        require(to.equals(address, ignoreCase = true) || to.equals(aiAddress, ignoreCase = true)) { "送信先が許可されていません: $to" }
         val message = MimeMessage(session).apply {
             setFrom(InternetAddress(address))
-            setRecipient(Message.RecipientType.TO, InternetAddress(address))
+            setRecipient(Message.RecipientType.TO, InternetAddress(to))
             setSubject(subject, "UTF-8")
             setText(body, "UTF-8")
             if (inReplyTo != null) {
@@ -74,10 +81,10 @@ class MailClient(
     }
 
     /**
-     * 受信箱から subjectTag を含むメールを探す。
+     * 受信箱から subjectTag を含むメールを探す。From は偽装できるので、送り主ごとに次のことを確かめる。
      *
-     * From が自分であるだけでは偽装できるので、同じ Message-ID が「送信済み」にもあること、
-     * つまりこのアカウント自身が送ったメールであることを確かめる。
+     * - 自分: 同じ Message-ID が「送信済み」にもあること、つまりこのアカウント自身が送ったこと。
+     * - aiAddress: Gmail が受信時に付けた Authentication-Results で、そのドメインからの送信と認証されたこと。
      */
     fun findRequests(subjectTag: String, since: Date): List<Request> = withStore { store ->
         val sent = findSentFolder(store) ?: error("送信済みフォルダが見つかりません")
@@ -88,10 +95,17 @@ class MailClient(
             inbox.search(AndTerm(SubjectTerm(subjectTag), ReceivedDateTerm(ComparisonTerm.GE, since)))
                 .mapNotNull { message ->
                     val id = (message as MimeMessage).messageID ?: return@mapNotNull null
-                    val fromSelf = message.from.orEmpty()
-                        .any { (it as? InternetAddress)?.address.equals(address, ignoreCase = true) }
-                    if (!fromSelf || sent.search(MessageIDTerm(id)).isEmpty()) return@mapNotNull null
-                    Request(id, message.subject.orEmpty())
+                    // From が複数あるものは、誰からのリクエストか決められないので受け付けない。
+                    val from = (message.from?.singleOrNull() as? InternetAddress)?.address ?: return@mapNotNull null
+                    val replyTo = when {
+                        from.equals(address, ignoreCase = true) ->
+                            address.takeIf { sent.search(MessageIDTerm(id)).isNotEmpty() }
+                        aiAddress != null && from.equals(aiAddress, ignoreCase = true) ->
+                            // 一番上が Gmail の付けたもの。それより下は送信者が書き込める。
+                            aiAddress.takeIf { SenderAuthentication.isAuthentic(message.getHeader("Authentication-Results")?.firstOrNull(), aiAddress) }
+                        else -> null
+                    } ?: return@mapNotNull null
+                    Request(id, message.subject.orEmpty(), replyTo)
                 }
         } finally {
             inbox.close(false)

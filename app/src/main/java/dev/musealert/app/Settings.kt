@@ -29,6 +29,12 @@ data class Config(
     val windowEnd: LocalTime = LocalTime.MIDNIGHT,
     val gmailAddress: String = "",
     val mailCheckMinutes: Int = 5,
+    /** 警告のとき、通知に加えて全画面で今の連続使用時間と今日の合計を出す。 */
+    val fullScreenAlert: Boolean = false,
+    /** 警告のたびに、何を何分使っているかを専用 Gmail に送る。 */
+    val mailOnAlert: Boolean = false,
+    /** このアドレスからのリクエストも受け付け、履歴はこのアドレスに返す。空なら受け付けない。 */
+    val aiAddress: String = "",
 ) {
     val targetPackages: Set<String>
         get() = targets.map { it.packageName }.toSet()
@@ -55,6 +61,9 @@ class Settings(context: Context) {
         windowEnd = LocalTime.parse(prefs.getString("window_end", "00:00")),
         gmailAddress = prefs.getString("gmail", "")!!,
         mailCheckMinutes = prefs.getInt("mail_check", 5),
+        fullScreenAlert = prefs.getBoolean("fullscreen_alert", false),
+        mailOnAlert = prefs.getBoolean("mail_on_alert", false),
+        aiAddress = prefs.getString("ai_address", "")!!,
     )
 
     fun save(config: Config) {
@@ -65,6 +74,9 @@ class Settings(context: Context) {
             .putString("window_end", config.windowEnd.toString())
             .putString("gmail", config.gmailAddress)
             .putInt("mail_check", config.mailCheckMinutes)
+            .putBoolean("fullscreen_alert", config.fullScreenAlert)
+            .putBoolean("mail_on_alert", config.mailOnAlert)
+            .putString("ai_address", config.aiAddress)
             .apply()
     }
 
@@ -127,7 +139,8 @@ class Settings(context: Context) {
             return MailClient.Server(smtpHost, smtpPort.toInt(), imapHost, imapPort.toInt(), ssl = false)
         }
 
-    fun mailClient(config: Config = load()) = MailClient(config.gmailAddress, appPassword, mailServer)
+    fun mailClient(config: Config = load()) =
+        MailClient(config.gmailAddress, appPassword, mailServer, aiAddress = config.aiAddress.ifBlank { null })
 
     fun mailConfigured(config: Config = load()): Boolean =
         config.gmailAddress.isNotBlank() && appPassword.isNotBlank()

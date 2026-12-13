@@ -72,6 +72,21 @@ class MonitorE2ETest {
     }
 
     @Test
+    fun fullScreenAlertOpensOverTarget() {
+        settings.save(settings.load().copy(fullScreenAlert = true))
+        Device.grantOverlay()
+        Device.startMonitoring()
+        Device.openTarget()
+
+        waitUntil(100_000, "全画面の警告が前面に出る") { "AlertActivity" in Device.topActivity() }
+        // 警告の通知も出たまま。分数は前のテストのセッションが猶予内につながると変わるので見ない。
+        assertTrue(Device.alertTitle().orEmpty(), Device.alertTitle()?.contains("使用中") == true)
+        // 画面 OFF でセッションを閉じる。閉じないと、次のテストで設定アプリを開いたときに猶予内とみなされ、
+        // このセッションの続きになってしまう。
+        Device.sleep()
+    }
+
+    @Test
     fun shortSwitchKeepsSessionAndLongSwitchEndsIt() {
         Device.startMonitoring()
         Device.openTarget()

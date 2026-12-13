@@ -24,6 +24,13 @@ object Device {
         shell("svc power stayon true")
     }
 
+    /** 全画面の警告に要る「他のアプリの上に重ねて表示」を許可する。 */
+    fun grantOverlay() = shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+
+    /** 前面にある Activity (dumpsys の topResumedActivity の行)。 */
+    fun topActivity(): String =
+        shell("dumpsys activity activities").lineSequence().firstOrNull { "topResumedActivity" in it }.orEmpty()
+
     fun wake() {
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")

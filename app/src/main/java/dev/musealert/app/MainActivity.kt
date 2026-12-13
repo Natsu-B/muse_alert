@@ -3,6 +3,7 @@ package dev.musealert.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,6 +91,9 @@ class MainActivity : ComponentActivity() {
         var gmail by remember { mutableStateOf(initial.gmailAddress) }
         var password by remember { mutableStateOf("") }
         var mailCheck by remember { mutableStateOf(initial.mailCheckMinutes.toString()) }
+        var fullScreen by remember { mutableStateOf(initial.fullScreenAlert) }
+        var mailOnAlert by remember { mutableStateOf(initial.mailOnAlert) }
+        var aiAddress by remember { mutableStateOf(initial.aiAddress) }
         var message by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
 
@@ -102,6 +107,9 @@ class MainActivity : ComponentActivity() {
                 windowEnd = LocalTime.parse(windowEnd),
                 gmailAddress = gmail.trim(),
                 mailCheckMinutes = mailCheck.toInt().coerceAtLeast(1),
+                fullScreenAlert = fullScreen,
+                mailOnAlert = mailOnAlert,
+                aiAddress = aiAddress.trim(),
             )
         } catch (_: NumberFormatException) {
             null
@@ -190,6 +198,14 @@ class MainActivity : ComponentActivity() {
                 Field("終了", windowEnd, Modifier.weight(1f)) { windowEnd = it }
             }
             Text("開始と終了が同じなら終日。通知は時間帯内だけ、記録は常に行います。", style = MaterialTheme.typography.bodySmall)
+            Toggle("全画面で警告する", fullScreen) { fullScreen = it }
+            Text("通知に加えて画面全体に、いまの連続使用時間と今日の合計を出します。", style = MaterialTheme.typography.bodySmall)
+            if (fullScreen && !AlertActivity.canShow(this@MainActivity)) {
+                Text("全画面の警告には「他のアプリの上に重ねて表示」の許可が要ります（未許可の間は通知だけ）", color = MaterialTheme.colorScheme.error)
+                Button(onClick = {
+                    startActivity(Intent(SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
+                }) { Text("重ねて表示の設定を開く") }
+            }
 
             Section("専用 Gmail（Muse 連携）")
             Field("Gmail アドレス", gmail, keyboard = KeyboardType.Email) { gmail = it }
@@ -200,6 +216,14 @@ class MainActivity : ComponentActivity() {
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            Toggle("警告のたびに専用 Gmail に送る", mailOnAlert) { mailOnAlert = it }
+            Text("件名は「[usage-alert] アプリ名 何分」。本文に今回と今日の合計を入れます。", style = MaterialTheme.typography.bodySmall)
+            Field("AI のメールアドレス（任意）", aiAddress, keyboard = KeyboardType.Email) { aiAddress = it }
+            Text(
+                "このアドレスから専用 Gmail に届いた [usage-request] にも応え、履歴をこのアドレスに返します。" +
+                    "Gmail が送信元を認証できたメールだけを受け付けます。",
+                style = MaterialTheme.typography.bodySmall,
             )
             NumberField("画面 ON 時のリクエスト確認間隔（分）", mailCheck) { mailCheck = it }
             Text("画面 OFF の間は、電池を節約するため 15 分ごと（OS がまとめて実行）に確認します。", style = MaterialTheme.typography.bodySmall)
@@ -287,6 +311,19 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+    }
+
+    @Composable
+    private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { onChange(!checked) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.weight(1f))
+            Switch(checked = checked, onCheckedChange = onChange)
+        }
     }
 
     @Composable

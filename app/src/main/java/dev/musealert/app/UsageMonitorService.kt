@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.musealert.core.SessionTracker
+import dev.musealert.core.UsageAlert
 import dev.musealert.core.UsageEvent
 import dev.musealert.core.UsageSession
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -50,6 +52,7 @@ class UsageMonitorService : Service() {
     private lateinit var events: UsageEventSource
     private lateinit var log: SessionLog
     private lateinit var labels: AppLabels
+    private lateinit var reports: UsageReports
     private lateinit var tracker: SessionTracker
 
     private var cursorMillis = 0L
@@ -73,6 +76,7 @@ class UsageMonitorService : Service() {
         events = UsageEventSource(this)
         log = SessionLog(this, zone)
         labels = AppLabels(this)
+        reports = UsageReports(this, zone)
         tracker = SessionTracker(config.targetPackages, config.graceSeconds * 1_000L)
         if (settings.lastDigestDate == null) settings.lastDigestDate = LocalDate.now(zone).minusDays(1)
     }
@@ -149,10 +153,34 @@ class UsageMonitorService : Service() {
             tracker.recordAlert(policy.alertsDue(elapsed))
             MonitorState.activeSession = tracker.active
             val minutes = config.target(session.packageName)!!.thresholdMinutes
-            notifications.showAlert(labels.label(session.packageName), session, elapsed / 60_000, minutes)
+            val label = labels.label(session.packageName)
+            notifications.showAlert(label, session, elapsed / 60_000, minutes)
+            if (config.fullScreenAlert || config.mailOnAlert) announce(tracker.active!!, label, minutes, now)
         }
         val nextAlert = policy.nextAlertAtMillis(session.startMillis, tracker.alertsConsumed)
         return minOf(now + IDLE_POLL_MILLIS, nextAlert ?: Long.MAX_VALUE)
+    }
+
+    /**
+     * 全画面の警告と警告メール。今日の合計を出すため、その日の履歴を組み立てる (警告のときだけなので重くてよい)。
+     * 日付はレポートと同じく、セッションの開始日で決める。
+     */
+    private fun announce(session: UsageSession, label: String, thresholdMinutes: Int, now: Long) {
+        val elapsed = session.durationMillis(now)
+        val today = runCatching { reports.build(log.dateOf(session), Instant.ofEpochMilli(now)).totalMillis(session.packageName) }
+            .onFailure { Log.e(TAG, "today total failed", it) }
+            .getOrDefault(elapsed)
+        val alert = UsageAlert(
+            packageName = session.packageName,
+            label = label,
+            sessionStartMillis = session.startMillis,
+            alertedAtMillis = now,
+            todayMillis = maxOf(today, elapsed),
+            thresholdMinutes = thresholdMinutes,
+            alertNumber = session.alertCount,
+        )
+        if (config.fullScreenAlert) AlertActivity.show(this, alert)
+        if (config.mailOnAlert) MailSync.sendAlert(this, alert.subject(), alert.body(zone))
     }
 
     /** 終わったセッションを記録し、通知の表示を今の状態に合わせる。 */

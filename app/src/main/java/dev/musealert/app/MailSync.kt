@@ -23,7 +23,7 @@ import java.util.Date
 import java.util.concurrent.TimeUnit
 
 /**
- * 専用 Gmail とのやりとりをまとめて行う。リクエストへの返信、前日分の日次レポート、手動送信。
+ * 専用 Gmail とのやりとりをまとめて行う。リクエストへの返信、前日分の日次レポート、手動送信、警告メール。
  *
  * 電力を最も使うのは通信なので、自前のタイマーでは回さず WorkManager に任せる。
  * 画面 OFF の間は 15 分ごとの定期実行（OS が他の処理とまとめ、Doze 中は待たせる）、
@@ -48,7 +48,7 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
                 .filterNot { settings.isProcessed(it.messageId) }
                 .forEach { request ->
                     val date = UsageRequest.parseDate(request.subject, today)
-                    if (date != null) sent = send(client, date, inReplyTo = request.messageId) || sent
+                    if (date != null) sent = send(client, date, inReplyTo = request.messageId, to = request.replyTo) || sent
                     // 送信に失敗しても処理済みにする。壊れたリクエストで送信を繰り返さないため。
                     settings.markProcessed(request.messageId)
                 }
@@ -72,17 +72,32 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
         return true
     }
 
-    /** 送れたら true。失敗は画面に出す状態に残し、例外は投げない。 */
-    private fun send(client: MailClient, date: LocalDate, inReplyTo: String?): Boolean = try {
+    /** 送れたら true。失敗は画面に出す状態に残し、例外は投げない。to が null なら自分宛て。 */
+    private fun send(client: MailClient, date: LocalDate, inReplyTo: String?, to: String? = null): Boolean = try {
         val partial = date == LocalDate.now(zone)
         val report = reports.build(date)
-        client.sendToSelf(report.subject(partial), report.body(), inReplyTo)
-        settings.lastMailStatus = "送信 ${now()}: ${report.subject(partial)}"
+        if (to == null) client.sendToSelf(report.subject(partial), report.body(), inReplyTo) else client.send(to, report.subject(partial), report.body(), inReplyTo)
+        settings.lastMailStatus = "送信 ${now()}: ${report.subject(partial)}" + (to?.let { " → $it" } ?: "")
         true
     } catch (e: Exception) {
         Log.e(TAG, "send report failed", e)
         settings.lastMailStatus = "送信エラー ${now()}: ${e.message}"
         false
+    }
+
+    /** 警告メールを自分宛てに送る。送れたとき、または送る設定がないときは true。 */
+    suspend fun sendAlert(subject: String, body: String): Boolean = lock.withLock {
+        val config = settings.load()
+        if (!settings.mailConfigured(config)) return@withLock true
+        try {
+            settings.mailClient(config).sendToSelf(subject, body)
+            settings.lastMailStatus = "送信 ${now()}: $subject"
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "send alert failed", e)
+            settings.lastMailStatus = "送信エラー ${now()}: ${e.message}"
+            false
+        }
     }
 
     private fun now() = LocalTime.now(zone).withNano(0)
@@ -92,6 +107,8 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
         private const val PERIODIC = "mail-periodic"
         private const val NOW = "mail-now"
         private const val KEY_SEND_TODAY = "send_today"
+        private const val KEY_SUBJECT = "subject"
+        private const val KEY_BODY = "body"
 
         /** WorkManager の定期実行とすぐの実行が重ならないようにする。 */
         private val lock = Mutex()
@@ -127,6 +144,19 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
         }
 
         internal fun sendToday(params: WorkerParameters) = params.inputData.getBoolean(KEY_SEND_TODAY, false)
+
+        /** 警告メールを送る。警告のたびに 1 通ずつ。通信できるようになるまで WorkManager が待つ。 */
+        fun sendAlert(context: Context, subject: String, body: String) {
+            val request = OneTimeWorkRequestBuilder<AlertMailWorker>()
+                .setConstraints(network)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_SUBJECT to subject, KEY_BODY to body))
+                .build()
+            WorkManager.getInstance(context).enqueue(request)
+        }
+
+        internal fun alertMail(params: WorkerParameters) =
+            params.inputData.getString(KEY_SUBJECT).orEmpty() to params.inputData.getString(KEY_BODY).orEmpty()
     }
 }
 
@@ -134,5 +164,18 @@ class MailWorker(context: Context, private val params: WorkerParameters) : Corou
     override suspend fun doWork(): Result {
         MailSync(applicationContext).run(MailSync.sendToday(params))
         return Result.success()
+    }
+}
+
+class AlertMailWorker(context: Context, private val params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val (subject, body) = MailSync.alertMail(params)
+        val sent = MailSync(applicationContext).sendAlert(subject, body)
+        // パスワードの誤りなどで送れないものを試し続けないよう、回数を決めてあきらめる。
+        return if (sent || runAttemptCount >= MAX_ATTEMPTS) Result.success() else Result.retry()
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 4
     }
 }

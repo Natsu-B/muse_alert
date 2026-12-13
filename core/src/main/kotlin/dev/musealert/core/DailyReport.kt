@@ -27,6 +27,10 @@ class DailyReport(
     fun subject(partial: Boolean): String =
         "$SUBJECT_TAG $date" + if (partial) " (途中経過)" else ""
 
+    /** そのアプリのその日の合計。継続中のセッションは generatedAt までを数える。 */
+    fun totalMillis(packageName: String): Long =
+        sessions.filter { it.packageName == packageName }.sumOf { it.durationMillis(generatedAt.toEpochMilli()) }
+
     private data class AppSummary(
         val packageName: String,
         val totalMillis: Long,

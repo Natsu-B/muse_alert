@@ -109,10 +109,56 @@ class MailE2ETest {
         reports.forEach { assertEquals("送信先は自分だけ", listOf(ADDRESS), it.to) }
     }
 
+    @Test
+    fun repliesToAiAddressOnlyWhenGmailAuthenticatedIt() {
+        settings.save(settings.load().copy(aiAddress = AI))
+        val pass = "mx.google.com; dkim=pass header.i=@ai.example.com; dmarc=pass header.from=ai.example.com"
+
+        appendToInboxOnly("[usage-request]", "<ai-request@test>", from = AI, authResults = listOf(pass))
+        // 認証結果がない (Gmail が認証できなかった) もの。
+        appendToInboxOnly("[usage-request]", "<ai-unauthenticated@test>", from = AI)
+        // 一番上 (Gmail が付けたもの) は失敗で、その下に送信者が成功を書き込んだもの。
+        appendToInboxOnly(
+            "[usage-request]",
+            "<ai-forged@test>",
+            from = AI,
+            authResults = listOf("mx.google.com; dkim=fail header.i=@ai.example.com; dmarc=fail header.from=ai.example.com", pass),
+        )
+        // 同じドメインでも、設定したアドレスでなければ受け付けない。
+        appendToInboxOnly("[usage-request]", "<other-sender@test>", from = "someone@ai.example.com", authResults = listOf(pass))
+
+        Device.startMonitoring()
+
+        waitUntil(60_000, "AI へのレポート") { reports().any { it.inReplyTo == "<ai-request@test>" } }
+        Thread.sleep(5_000)
+        val replies = reports().filter { it.inReplyTo != null }
+        assertEquals("返信したリクエスト", listOf("<ai-request@test>"), replies.map { it.inReplyTo })
+        assertEquals("[usage-report] $today (途中経過)", replies.single().subject)
+        assertEquals("返信先は設定した AI のアドレス", listOf(AI), replies.single().to)
+    }
+
+    @Test
+    fun sendsAlertMailWhenAlerting() {
+        settings.save(settings.load().copy(targets = listOf(TargetApp(TARGET, thresholdMinutes = 1, repeatMinutes = 0)), mailOnAlert = true))
+        Device.startMonitoring()
+        Device.openTarget()
+
+        waitUntil(150_000, "警告メール") { alerts().isNotEmpty() }
+        val alert = alerts().single()
+        assertTrue(alert.subject, alert.subject.startsWith("[usage-alert] $label 1分"))
+        assertTrue(alert.body, alert.body.contains("${label}を1分間続けて使っています"))
+        assertTrue(alert.body, alert.body.contains("alert: package=$TARGET "))
+        assertEquals("送信先は自分だけ", listOf(ADDRESS), alert.to)
+    }
+
     private data class Report(val subject: String, val body: String, val inReplyTo: String?, val to: List<String>)
 
-    private fun reports(): List<Report> = withInbox { inbox ->
-        inbox.messages.filter { it.subject.orEmpty().startsWith("[usage-report]") }.map {
+    private fun reports() = mails("[usage-report]")
+
+    private fun alerts() = mails("[usage-alert]")
+
+    private fun mails(tag: String): List<Report> = withInbox { inbox ->
+        inbox.messages.filter { it.subject.orEmpty().startsWith(tag) }.map {
             Report(
                 subject = it.subject,
                 body = it.content.toString(),
@@ -127,15 +173,19 @@ class MailE2ETest {
         return messageId
     }
 
-    private fun appendToInboxOnly(subject: String, messageId: String) = withInbox(Folder.READ_WRITE) { inbox ->
-        inbox.appendMessages(arrayOf(message(subject, messageId)))
-    }
+    /** 外部から届いたメールとして受信箱にだけ入れる。authResults は上から順に付ける (Gmail が付けるものが一番上)。 */
+    private fun appendToInboxOnly(subject: String, messageId: String, from: String = ADDRESS, authResults: List<String> = emptyList()) =
+        withInbox(Folder.READ_WRITE) { inbox ->
+            val message = message(subject, messageId, from)
+            authResults.forEach { message.addHeader("Authentication-Results", it) }
+            inbox.appendMessages(arrayOf(message))
+        }
 
-    private fun message(subject: String, messageId: String) = object : MimeMessage(session) {
+    private fun message(subject: String, messageId: String, from: String = ADDRESS) = object : MimeMessage(session) {
         // Message-ID を固定する (既定では送信時に振り直される)。
         override fun updateMessageID() = setHeader("Message-ID", messageId)
     }.apply {
-        setFrom(InternetAddress(ADDRESS))
+        setFrom(InternetAddress(from))
         setRecipient(Message.RecipientType.TO, InternetAddress(ADDRESS))
         setSubject(subject)
         setText("Muse からのリクエスト")
@@ -178,5 +228,6 @@ class MailE2ETest {
         const val HOST = "10.0.2.2"
         const val ADDRESS = "muse-test@example.com"
         const val PASSWORD = "testpass"
+        const val AI = "muse@ai.example.com"
     }
 }
