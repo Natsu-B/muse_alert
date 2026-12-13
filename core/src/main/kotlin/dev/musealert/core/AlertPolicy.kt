@@ -40,6 +40,17 @@ data class AlertPolicy(
         else -> startMillis + thresholdMillis + alertsConsumed * repeatMillis
     }
 
+    /**
+     * 次に使用状況を確かめる時刻。次の警告時刻が先ならその時刻、ただし idleMillis より先にはしない。
+     * 警告時刻を過ぎているのに出せずにいる (時間帯の外) ときは、idleMillis 後にする。
+     * 過ぎた時刻をそのまま返すと、待たずに確認を繰り返して電池を使う。
+     */
+    fun nextWakeAtMillis(nowMillis: Long, startMillis: Long, alertsConsumed: Int, idleMillis: Long): Long {
+        val idle = nowMillis + idleMillis
+        val next = nextAlertAtMillis(startMillis, alertsConsumed) ?: return idle
+        return if (next > nowMillis) minOf(next, idle) else idle
+    }
+
     /** 新しく警告を出すべきか。時間帯の外では出さない。 */
     fun shouldAlert(elapsedMillis: Long, alertsConsumed: Int, localTime: LocalTime): Boolean =
         localTime in window && alertsDue(elapsedMillis) > alertsConsumed

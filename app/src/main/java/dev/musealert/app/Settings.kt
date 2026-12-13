@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import dev.musealert.core.AlertPolicy
 import dev.musealert.core.TimeWindow
+import dev.musealert.core.UsageSession
 import java.security.KeyStore
 import java.time.LocalDate
 import java.time.LocalTime
@@ -104,6 +105,23 @@ class Settings(context: Context) {
     var lastDigestDate: LocalDate?
         get() = prefs.getString("last_digest", null)?.let(LocalDate::parse)
         set(value) = prefs.edit().putString("last_digest", value?.toString()).apply()
+
+    /**
+     * 継続中のセッションと、そこで消化した警告の回数。サービスが起動し直しても数え直さないために覚えておく。
+     * 書くのは警告を出したときだけ。
+     */
+    var alertState: Pair<UsageSession, Int>?
+        get() {
+            val cols = prefs.getString("alert_state", null)?.split('\t') ?: return null
+            if (cols.size != 4) return null
+            val start = cols[1].toLongOrNull() ?: return null
+            val count = cols[2].toIntOrNull() ?: return null
+            val consumed = cols[3].toIntOrNull() ?: return null
+            return UsageSession(cols[0], start, alertCount = count) to consumed
+        }
+        set(value) = prefs.edit()
+            .putString("alert_state", value?.let { (s, consumed) -> "${s.packageName}\t${s.startMillis}\t${s.alertCount}\t$consumed" })
+            .apply()
 
     /** 画面に出すための、直近のメール処理の結果。 */
     var lastMailStatus: String

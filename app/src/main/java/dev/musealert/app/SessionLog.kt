@@ -47,7 +47,10 @@ class SessionLog(context: Context, private val zone: ZoneId = ZoneId.systemDefau
         return file.readLines().mapNotNull { line ->
             val cols = line.split('\t')
             if (cols.size != 4) return@mapNotNull null
-            UsageSession(cols[0], cols[1].toLong(), cols[2].toLong(), cols[3].toInt())
+            // 壊れた行は読み飛ばす。1 行のせいで記録もレポートも止まらないように。
+            val start = cols[1].toLongOrNull() ?: return@mapNotNull null
+            val end = cols[2].toLongOrNull() ?: return@mapNotNull null
+            UsageSession(cols[0], start, end, cols[3].toIntOrNull() ?: return@mapNotNull null)
         }
     }
 }

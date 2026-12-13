@@ -62,4 +62,20 @@ class DailyReportTest {
         assertTrue(report.body().contains("アプリの使用はありませんでした。"))
         assertEquals("[usage-report] 2026-11-12", report.subject(false))
     }
+
+    @Test
+    fun `digests are due for every day that was not sent, oldest first`() {
+        assertEquals(emptyList<LocalDate>(), DailyReport.datesDue(date.minusDays(1), date, maxDays = 7))
+        assertEquals(listOf(date.minusDays(1)), DailyReport.datesDue(date.minusDays(2), date, maxDays = 7))
+        assertEquals(
+            listOf(date.minusDays(3), date.minusDays(2), date.minusDays(1)),
+            DailyReport.datesDue(date.minusDays(4), date, maxDays = 7),
+        )
+    }
+
+    @Test
+    fun `digests do not go back further than the limit`() {
+        assertEquals(listOf(date.minusDays(2), date.minusDays(1)), DailyReport.datesDue(date.minusDays(30), date, maxDays = 2))
+        assertEquals(emptyList<LocalDate>(), DailyReport.datesDue(date, date, maxDays = 7))
+    }
 }

@@ -112,5 +112,15 @@ class DailyReport(
         const val SUBJECT_TAG = "[usage-report]"
         const val FORMAT = "muse-alert/v2"
         private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
+
+        /**
+         * まだ送っていない日次レポートの日付を、古い順に返す。lastSent の翌日から昨日まで。
+         * 長く送れなかったあとに大量に送らないよう、直近の maxDays 日分までにする。
+         */
+        fun datesDue(lastSent: LocalDate, today: LocalDate, maxDays: Int): List<LocalDate> {
+            val oldest = today.minusDays(maxDays.toLong())
+            val first = lastSent.plusDays(1).let { if (it.isBefore(oldest)) oldest else it }
+            return generateSequence(first) { it.plusDays(1) }.takeWhile { it.isBefore(today) }.toList()
+        }
     }
 }

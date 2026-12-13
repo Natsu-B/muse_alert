@@ -13,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import dev.musealert.core.DailyReport
 import dev.musealert.core.UsageRequest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,10 +35,11 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
     private val reports = UsageReports(context, zone)
 
     suspend fun run(sendToday: Boolean) = lock.withLock {
+        // メールを設定していなくても記録する。しないと、画面 ON のたびに何もしないジョブを積むことになる。
+        settings.lastMailCheckMillis = System.currentTimeMillis()
         val config = settings.load()
         if (!settings.mailConfigured(config)) return@withLock
         val client = settings.mailClient(config)
-        settings.lastMailCheckMillis = System.currentTimeMillis()
         try {
             val today = LocalDate.now(zone)
             var sent = false
@@ -60,16 +62,21 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
         }
     }
 
-    /** 日付が変わり、前日から続くセッションも終わっていたら、前日分を送る。 */
+    /**
+     * 日付が変わり、その日から続くセッションも終わっていたら、その日の分を送る。
+     * 何日か送れなかったときは、送れていない日を古い順に送る。送れなかった日があれば、そこで止めて次回に回す。
+     */
     private fun sendDigestIfDue(client: MailClient, today: LocalDate): Boolean {
-        val yesterday = today.minusDays(1)
         val last = settings.lastDigestDate ?: return false
-        if (!last.isBefore(yesterday)) return false
-        val ongoing = MonitorState.activeSession
-        if (ongoing != null && SessionLog(context, zone).dateOf(ongoing) == yesterday) return false
-        if (!send(client, yesterday, inReplyTo = null)) return false
-        settings.lastDigestDate = yesterday
-        return true
+        val ongoing = MonitorState.activeSession?.let { SessionLog(context, zone).dateOf(it) }
+        var sent = false
+        for (date in DailyReport.datesDue(last, today, MAX_DIGEST_DAYS)) {
+            if (date == ongoing) break
+            if (!send(client, date, inReplyTo = null)) break
+            settings.lastDigestDate = date
+            sent = true
+        }
+        return sent
     }
 
     /** 送れたら true。失敗は画面に出す状態に残し、例外は投げない。to が null なら自分宛て。 */
@@ -109,6 +116,9 @@ class MailSync(private val context: Context, private val zone: ZoneId = ZoneId.s
         private const val KEY_SEND_TODAY = "send_today"
         private const val KEY_SUBJECT = "subject"
         private const val KEY_BODY = "body"
+
+        /** OS が使用イベントを残しているのは数日なので、それより前の日次レポートはさかのぼって送らない。 */
+        private const val MAX_DIGEST_DAYS = 7
 
         /** WorkManager の定期実行とすぐの実行が重ならないようにする。 */
         private val lock = Mutex()

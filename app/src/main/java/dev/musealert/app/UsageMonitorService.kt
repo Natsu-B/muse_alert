@@ -56,6 +56,7 @@ class UsageMonitorService : Service() {
     private lateinit var tracker: SessionTracker
 
     private var cursorMillis = 0L
+    private var alertsRestored = false
     private var shownSession: UsageSession? = null
     private var pollJob: Job? = null
 
@@ -142,6 +143,11 @@ class UsageMonitorService : Service() {
         events.query(cursorMillis, now).forEach(tracker::onEvent)
         cursorMillis = now
         tracker.expire(now)
+        if (!alertsRestored) {
+            // 起動して最初にイベントを読み直したあと、前に出した警告を引き継ぐ。
+            settings.alertState?.let { (session, consumed) -> tracker.restoreAlerts(session, consumed) }
+            alertsRestored = true
+        }
         afterEvents()
 
         val session = tracker.active ?: return now + IDLE_POLL_MILLIS
@@ -151,14 +157,14 @@ class UsageMonitorService : Service() {
         val elapsed = session.durationMillis(now)
         if (policy.shouldAlert(elapsed, tracker.alertsConsumed, LocalTime.now(zone))) {
             tracker.recordAlert(policy.alertsDue(elapsed))
+            settings.alertState = tracker.active!! to tracker.alertsConsumed
             MonitorState.activeSession = tracker.active
             val minutes = config.target(session.packageName)!!.thresholdMinutes
             val label = labels.label(session.packageName)
             notifications.showAlert(label, session, elapsed / 60_000, minutes)
             if (config.fullScreenAlert || config.mailOnAlert) announce(tracker.active!!, label, minutes, now)
         }
-        val nextAlert = policy.nextAlertAtMillis(session.startMillis, tracker.alertsConsumed)
-        return minOf(now + IDLE_POLL_MILLIS, nextAlert ?: Long.MAX_VALUE)
+        return policy.nextWakeAtMillis(now, session.startMillis, tracker.alertsConsumed, IDLE_POLL_MILLIS)
     }
 
     /**
@@ -217,6 +223,12 @@ class UsageMonitorService : Service() {
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, UsageMonitorService::class.java))
+        }
+
+        /** 設定を読み直させるために起動し直す。監視中であることは変えない。 */
+        fun restart(context: Context) {
+            context.stopService(Intent(context, UsageMonitorService::class.java))
+            start(context)
         }
 
         fun stop(context: Context) {

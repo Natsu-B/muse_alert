@@ -117,4 +117,21 @@ class SessionTrackerTest {
         assertEquals(0, tracker.alertsConsumed)
         assertEquals(1, tracker.drainCompleted().single().alertCount)
     }
+
+    @Test
+    fun `alerts are carried over when the same session continues after a restart`() {
+        event(0, RESUMED, YT)
+        tracker.restoreAlerts(UsageSession(YT, 0, alertCount = 2), alertsConsumed = 3)
+        assertEquals(3, tracker.alertsConsumed)
+        assertEquals(2, tracker.active?.alertCount)
+    }
+
+    @Test
+    fun `alerts of another session are not carried over`() {
+        event(10 * MIN, RESUMED, YT)
+        tracker.restoreAlerts(UsageSession(YT, 0, alertCount = 2), alertsConsumed = 3)
+        tracker.restoreAlerts(UsageSession(OTHER, 10 * MIN, alertCount = 2), alertsConsumed = 3)
+        assertEquals(0, tracker.alertsConsumed)
+        assertEquals(0, tracker.active?.alertCount)
+    }
 }

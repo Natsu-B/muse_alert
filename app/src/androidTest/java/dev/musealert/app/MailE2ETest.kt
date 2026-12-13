@@ -59,7 +59,7 @@ class MailE2ETest {
 
         settings.save(Config(targets = listOf(TargetApp(TARGET)), gmailAddress = ADDRESS, mailCheckMinutes = 1))
         settings.appPassword = PASSWORD
-        settings.lastDigestDate = today.minusDays(3)
+        settings.lastDigestDate = today.minusDays(2)
         context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
             .putString("debug_mail_server", "$HOST:2525:$HOST:1143").commit()
     }

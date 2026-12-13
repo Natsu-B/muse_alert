@@ -90,6 +90,17 @@ class SessionTracker(
         active = current.copy(alertCount = current.alertCount + 1)
     }
 
+    /**
+     * サービスが起動し直す前に出した警告を引き継ぐ。同じセッションが続いているときだけ。
+     * 引き継がないと、起動し直すたびに 1 回目から数え直し、すぐにもう一度警告を出してしまう。
+     */
+    fun restoreAlerts(session: UsageSession, alertsConsumed: Int) {
+        val current = active ?: return
+        if (current.packageName != session.packageName || current.startMillis != session.startMillis) return
+        this.alertsConsumed = maxOf(this.alertsConsumed, alertsConsumed)
+        active = current.copy(alertCount = maxOf(current.alertCount, session.alertCount))
+    }
+
     /** 終了したセッションを取り出す。取り出したものは内部から消える。 */
     fun drainCompleted(): List<UsageSession> = completed.toList().also { completed.clear() }
 

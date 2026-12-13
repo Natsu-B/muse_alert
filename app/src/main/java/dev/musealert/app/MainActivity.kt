@@ -122,11 +122,8 @@ class MainActivity : ComponentActivity() {
             settings.save(config)
             if (password.isNotEmpty()) settings.appPassword = password
             password = ""
-            if (settings.monitoring) {
-                // 設定を読み直させるため、サービスを起動し直す。
-                UsageMonitorService.stop(this)
-                UsageMonitorService.start(this)
-            }
+            // 設定を読み直させるため、サービスを起動し直す。
+            if (settings.monitoring) UsageMonitorService.restart(this)
             message = "保存しました"
             return true
         }
