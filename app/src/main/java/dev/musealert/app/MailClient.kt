@@ -53,6 +53,10 @@ class MailClient(
             put("mail.smtp.port", server.smtpPort.toString())
             put("mail.smtp.auth", "true")
             put("mail.smtp.ssl.enable", server.ssl.toString())
+            // javax.mail 1.6 は既定では証明書のホスト名を確かめない。確かめないと、通信経路に入った攻撃者が
+            // 別のドメインの正規の証明書を出すだけで、アプリパスワードを受け取れてしまう。
+            put("mail.smtp.ssl.checkserveridentity", "true")
+            put("mail.$imapProtocol.ssl.checkserveridentity", "true")
             put("mail.$imapProtocol.host", server.imapHost)
             put("mail.$imapProtocol.port", server.imapPort.toString())
             put("mail.smtp.connectiontimeout", "15000")
